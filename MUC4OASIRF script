@@ -1,0 +1,514 @@
+#################################################
+# PART 1 - CORRELATION MATRIX
+
+#This script contains 3 parts: correlation, survival and subgroup analysis
+
+setwd("F:/Jonckheere/labo data projet MUC4 pancreas/article OAS IRF MUC4/R")
+# set working directory
+
+#packages
+if(!require("reshape2")) install.packages("reshape2") ;
+library(reshape2)
+if(!require("ggplot2")) install.packages("ggplot2") ;
+library(ggplot2)
+if(!require("Hmisc")) install.packages("Hmisc") ;
+library(Hmisc)
+if(!require("PerformanceAnalytics")) install.packages("PerformanceAnalytics") ;
+library(PerformanceAnalytics)
+if(!require("FactoMineR")) install.packages("FactoMineR") ;
+library(FactoMineR)
+if(!require("factoextra")) install.packages("factoextra") ;
+library(factoextra)
+
+#retrieve RSEM value of the gene of interest from cbioportal.org
+GENE <-read.csv2("PAADMUC4OAScurr.csv")
+head(GENE)
+
+#Select gene of interest. Remove genes without value
+GENEb <- GENE[, c(1,3,4,5,6,7,8,9,10,11,12,13,14,15,16)]
+rownames(GENEb) <- GENEb$SAMPLE_ID
+GENEb$SAMPLE_ID <- NULL
+head(GENEb)
+summary(GENEb)
+
+#Matrix
+corGENE <- round(cor(GENEb), 2)
+head(corGENE)
+
+#library reshape2 
+melted_corGENE <- melt(corGENE)
+head(melted_corGENE)
+
+library(ggplot2)
+ggplot(data = melted_corGENE, aes(x=Var1, y=Var2, fill=value)) + 
+  geom_tile()
+
+# Lower triangle
+get_lower_tri<-function(corGENE){
+  corGENE[upper.tri(corGENE)] <- NA
+  return(corGENE)
+}
+# Upper triangle
+get_upper_tri <- function(corGENE){
+  corGENE [lower.tri(corGENE)]<- NA
+  return(corGENE)
+}
+
+upper_tri <- get_upper_tri(corGENE)
+upper_tri
+
+# Melt matrix
+library(reshape2)
+melted_corGENEup <- melt(upper_tri, na.rm = TRUE)
+# Heatmap
+library(ggplot2)
+ggheatmapGENE <- ggplot(data = melted_corGENEup, aes(Var2, Var1, fill = value))+
+  geom_tile(color = "white")+
+  scale_fill_gradient2(low = "blue", high = "red", mid = "white", 
+                       midpoint = 0, limit = c(-1,1), space = "Lab",
+                       name="Pearson\nCorrelation") +
+  theme_minimal()+ 
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, 
+                                   size = 12, hjust = 1))+
+  coord_fixed()
+ggheatmapGENE
+
+#Pearson on heatmap
+ggheatmapGENE + 
+  geom_text(aes(Var2, Var1, label = value), color = "black", size = 3) +
+  theme(
+    axis.title.x = element_blank(),
+    axis.title.y = element_blank(),
+    panel.grid.major = element_blank(),
+    panel.border = element_blank(),
+    panel.background = element_blank(),
+    axis.ticks = element_blank(),
+    legend.justification = c(1, 0),
+    legend.position = c(0.5, 0.7),
+    legend.direction = "horizontal")+
+  guides(fill = guide_colorbar(barwidth = 7, barheight = 1,
+                               title.position = "top", title.hjust = 0.5))
+#Correlation Matrix
+correlation_matrix <- function(data, method = "pearson") {
+  
+  data <- as.matrix(data)
+  n <- ncol(data)
+  
+  cor_mat <- cor(data, method = method, use = "pairwise.complete.obs")
+  p_mat <- matrix(NA, n, n)
+  
+  for (i in 1:(n-1)) {
+    for (j in (i+1):n) {
+      test <- cor.test(data[,i], data[,j], method = method)
+      p_mat[i,j] <- test$p.value
+      p_mat[j,i] <- test$p.value
+    }
+  }
+  
+  diag(p_mat) <- 0
+  
+  list(cor = cor_mat, p = p_mat)
+}
+
+flattenCorrMatrix <- function(cormat, pmat) {
+  ut <- upper.tri(cormat)
+  data.frame(
+    row = rownames(cormat)[row(cormat)[ut]],
+    column = colnames(cormat)[col(cormat)[ut]],
+    cor = cormat[ut],
+    p = pmat[ut]
+  )
+}
+res <- correlation_matrix(GENEb, method = "pearson")
+
+flattenCorrMatrix(round(res$cor,2), round(res$p,5))
+
+res <- correlation_matrix(GENEb, method = "spearman")
+
+symnum(cor(GENEb),
+       abbr.colnames = FALSE)
+
+#hierarchical clustering
+
+library("FactoMineR")
+library("factoextra")
+
+# 1. ACP 
+res.pca <- PCA(GENEb, ncp = 3, graph = T)
+# 2. HCPC
+res.hcpc <- HCPC(res.pca, graph = FALSE)
+
+fviz_pca_var(res.pca, col.var = "cos2",
+             gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"), 
+             repel = TRUE # Avoid text overlapping
+)
+
+#dendrogramme
+fviz_dend(res.hcpc, 
+          cex = 0.3,                     # text size
+          palette = "jco",               # color ?ggpubr::ggpar
+          rect = TRUE, rect_fill = TRUE, # Rectangle
+          rect_border = "jco",           # rectangle color
+          labels_track_height = 0.8 ,     # space for text
+          show_labels = TRUE
+)
+fviz_cluster(res.hcpc,
+             repel = TRUE,            # avoid overlap
+             show.clust.cent = TRUE, # cluster centers
+             palette = "jco",         # colors, voir ?ggpubr::ggpar
+             ggtheme = theme_minimal(),
+             main = "Factor map"
+)
+
+
+head(res.hcpc$data.clust, 10)
+#cluster characteristics
+res.hcpc$desc.var$quanti
+#cluster description:
+res.hcpc$desc.axes$quanti
+#representative individuals
+res.hcpc$desc.ind$para
+
+#get cluster list - adjust number of patients
+head(res.hcpc$data.clust$clust, 145)
+
+##################################################################
+#PART 2 - SURVIVAL
+
+library(survival)
+library(ggplot2)
+library(survminer)
+
+SURVIE <-read.csv2("PAADMUC4OAScurr.csv")
+SURVIE$cluster <- as.factor(SURVIE$cluster)
+
+fit <- survfit(Surv(time, status) ~ cluster, data = SURVIE)
+
+ggsurvplot(
+  fit,
+  data = SURVIE,
+  pval = TRUE,
+  conf.int = TRUE,
+  risk.table = TRUE,
+  palette = c("#00AFBB", "#E7B800", "#FC4E07"),
+  ggtheme = theme_minimal()
+)
+
+#Create a csv file with cluster in a column and survival data (time and status)
+#If necessary, filter cluster with less than 3 patients
+SURVIE <-read.csv2("PAADMUC4OAScurr.csv")
+
+fit <- survfit(Surv(time, status)~cluster,data=SURVIE)
+fit
+
+#Log rank
+survdiff(Surv(time,status)~cluster,data=SURVIE)
+
+#test wilcoxon
+survdiff(Surv(time,status)~cluster,data=SURVIE,rho=1)
+
+plot(survfit(Surv(time, status)~cluster,data=SURVIE), main = "Survival curve")
+
+KMsurv <- ggsurvplot(fit, data=SURVIE, main = "Survival curve", pval=TRUE,
+                     font.main = 18,
+                     font.x =  16,
+                     font.y = 16,
+                     font.tickslab = 14,
+                     conf.int = TRUE,
+                     risk.table = TRUE,
+                     tables.height = 0.2,
+                     tables.theme = theme_cleantable(),
+                     palette = c("blue", "#EEE8AA", "grey"))
+KMsurv
+#This KM plot is the one to be used in the mansucript
+
+coxmodel <- coxph(Surv(time,status) ~ cluster, data=SURVIE)
+summary(coxmodel)
+
+
+
+#################################################################"
+# PART 3 - Analysis of clinical features 
+
+if(!require("ggplot2")) install.packages("ggplot2") ;
+library(ggplot2)
+if(!require("dplyr")) install.packages("dplyr") ;
+library(dplyr)
+
+#Create a csv file with a cluster column and clinical features (Sex, diagnosis age, mutation count, stage, N, grade...)
+PAAD <-read.csv2("PAADMUC4OAScurr.csv")
+head(PAAD)
+str(PAAD)
+
+
+#transform as categorial value
+PAAD$cluster <-as.factor(PAAD$cluster)
+str(PAAD$cluster)
+
+tab1 <- table(PAAD$cluster)
+tab2 <- table(PAAD$Histo.Grade)
+tab3 <- table(PAAD$Mutation.Count)
+tab4 <- table(PAAD$Lymph.Node)
+tab5 <- table(PAAD$Tumor.Stage)
+tab6 <- table(PAAD$Sex)
+tab7 <- table(PAAD$Diagnosis.Age)
+prop.table(tab1)
+prop.table(tab2)
+prop.table(tab3)
+prop.table(tab4)
+prop.table(tab5)
+prop.table(tab6)
+prop.table(tab7)
+
+#Tables of clinical features
+tabHG <- table(PAAD$Histo.Grade,PAAD$cluster)
+tabHG
+prop.table(tabHG)
+
+tabMC <- table(PAAD$Mutation.Count,PAAD$cluster)
+tabMC
+prop.table(tabMC)
+
+
+tabLN <- table(PAAD$Lymph.Node,PAAD$cluster)
+tabLN
+prop.table(tabLN)
+
+
+tabTS <- table(PAAD$Tumor.Stage,PAAD$cluster)
+tabTS
+prop.table(tabTS)
+
+tabSex <- table(PAAD$Sex,PAAD$cluster)
+tabSex
+prop.table(tabSex)
+
+
+chisq.test(tabHG)
+chisq.test(tabTS)
+chisq.test(tabSex)
+chisq.test(tabLN)
+
+#percentage plots
+ggplot(PAAD, aes(x = cluster)) + geom_bar(aes(fill = Histo.Grade), position = "fill") +scale_y_continuous(labels = scales::percent_format())
+ggplot(PAAD, aes(x = cluster)) + geom_bar(aes(fill = Tumor.Stage), position = "fill") +scale_y_continuous(labels = scales::percent_format())
+ggplot(PAAD, aes(x = cluster)) + geom_bar(aes(fill = Lymph.Node), position = "fill")+scale_y_continuous(labels = scales::percent_format())
+ggplot(PAAD, aes(x = cluster)) + geom_bar(aes(fill = Sex), position = "fill")+scale_y_continuous(labels = scales::percent_format())
+
+#Boxplots
+library(ggsci)
+ggplot(PAAD, aes(x = cluster, y = Mutation.Count, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_classic() +
+  labs(x = "Cluster", y = "Mutation count")
+
+ggplot(PAAD, aes(x = cluster, y = Diagnosis.Age, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_classic() +
+  labs(x = "Cluster", y = "Diagnosis.Age")
+
+anova(lm(PAAD$Mutation.Count~PAAD$cluster))
+anova(lm(PAAD$Diagnosis.Age~PAAD$cluster))
+
+
+
+
+
+#Graphs for Figure
+ggplot(PAAD, aes(x=cluster))+ 
+  geom_bar(aes(fill=Lymph.Node),position="fill",width=0.7)+ # Use "fill"
+  ggtitle("Lymph node status")+
+  xlab("Clusters")+ #X axis
+  ylab("")+ #*y axis
+  labs(fill ="Lymph nodes")+ #legend
+  scale_fill_brewer(palette="Oranges",na.value="black")+ # Color
+  theme(
+    plot.title= element_text(size=16, face="bold", hjust=0.5),# axis modification
+    axis.title.x = element_text(size=14, color ="black", face="bold"), 
+    axis.title.y = element_text(size=14, color ="black"),
+    axis.text.x = element_text(size=12, face = "bold", color ="black"),
+    axis.text.y = element_text(size=12, face="bold", color ="black"),
+    legend.title = element_text(size=14, color ="black", face="bold"),
+    legend.text = element_text(size=12, color ="black"),
+  )+
+  scale_y_continuous(labels =scales::percent_format())
+
+ggplot(PAAD, aes(x=cluster))+ 
+  geom_bar(aes(fill=Tumor.Stage),position="fill",width=0.7)+ # Use "fill"
+  ggtitle("Tumor stage")+
+  xlab("Clusters")+ #X axis
+  ylab("")+ #*y axis
+  labs(fill ="Tumor stage")+ #legend
+  scale_fill_brewer(palette="Greens",na.value="black")+ # Color
+  theme(
+    plot.title= element_text(size=16, face="bold", hjust=0.5),# axis modification
+    axis.title.x = element_text(size=14, color ="black", face="bold"), 
+    axis.title.y = element_text(size=14, color ="black"),
+    axis.text.x = element_text(size=12, face = "bold", color ="black"),
+    axis.text.y = element_text(size=12, face="bold", color ="black"),
+    legend.title = element_text(size=14, color ="black", face="bold"),
+    legend.text = element_text(size=12, color ="black"),
+  )+
+  scale_y_continuous(labels =scales::percent_format())
+
+ggplot(PAAD, aes(x=cluster))+ 
+  geom_bar(aes(fill=Histo.Grade),position="fill",width=0.7)+ # use "fill"
+  ggtitle("Histology grade")+
+  xlab("Clusters")+ #X axis
+  ylab("")+ #*y axis
+  labs(fill ="Histology grade")+ #legend
+  scale_fill_brewer(palette="Blues",na.value="black")+ # Color
+  theme(
+    plot.title= element_text(size=16, face="bold", hjust=0.5),# axis modification
+    axis.title.x = element_text(size=14, color ="black", face="bold"), 
+    axis.title.y = element_text(size=14, color ="black"),
+    axis.text.x = element_text(size=12, face = "bold", color ="black"),
+    axis.text.y = element_text(size=12, face="bold", color ="black"),
+    legend.title = element_text(size=14, color ="black", face="bold"),
+    legend.text = element_text(size=12, color ="black"),
+  )+
+  scale_y_continuous(labels =scales::percent_format())
+
+
+
+#MUC4 and genes of interest profile in clusters
+PAADMUC <-read.csv2("PAADMUC4OAScurr.csv")
+head(PAADMUC)
+str(PAADMUC)
+
+#clusters has to be transformed as factor (categorial values)
+PAADMUC$cluster <- as.factor(PAADMUC$cluster)
+
+bMUC4 <-ggplot(PAAD, aes(x = cluster, y = MUC4, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "MUC4")
+bMUC4
+
+bOAS1 <-ggplot(PAAD, aes(x = cluster, y = OAS1, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "OAS1")
+bOAS1
+
+bOAS2 <-ggplot(PAAD, aes(x = cluster, y = OAS2, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "OAS2")
+bOAS2
+
+bOAS3 <-ggplot(PAAD, aes(x = cluster, y = OAS3, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "OAS3")
+bOAS3
+
+bOASL <-ggplot(PAAD, aes(x = cluster, y = OASL, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "OASL")
+bOASL
+
+# IRF1
+bIRF1 <- ggplot(PAAD, aes(x = cluster, y = IRF1, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "IRF1")
+bIRF1
+
+# IRF2
+bIRF2 <- ggplot(PAAD, aes(x = cluster, y = IRF2, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "IRF2")
+bIRF2
+
+# IRF3
+bIRF3 <- ggplot(PAAD, aes(x = cluster, y = IRF3, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "IRF3")
+bIRF3
+
+# IRF4
+bIRF4 <- ggplot(PAAD, aes(x = cluster, y = IRF4, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "IRF4")
+bIRF4
+
+# IRF5
+bIRF5 <- ggplot(PAAD, aes(x = cluster, y = IRF5, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "IRF5")
+bIRF5
+
+# IRF6
+bIRF6 <- ggplot(PAAD, aes(x = cluster, y = IRF6, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "IRF6")
+bIRF6
+
+# IRF7
+bIRF7 <- ggplot(PAAD, aes(x = cluster, y = IRF7, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "IRF7")
+bIRF7
+
+# IRF8
+bIRF8 <- ggplot(PAAD, aes(x = cluster, y = IRF8, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "IRF8")
+bIRF8
+
+# IRF9
+bIRF9 <- ggplot(PAAD, aes(x = cluster, y = IRF9, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "IRF9")
+bIRF9
+
+# MyD88
+bMyD88 <- ggplot(PAAD, aes(x = cluster, y = MYD88, fill = cluster)) +
+  geom_boxplot() +
+  scale_fill_jco() +
+  theme_grey() +
+  labs(x = "Cluster", y = "MYD88")
+bMyD88
+
+
+anova(lm(PAADMUC$MUC4~PAAD$cluster))
+anova(lm(PAADMUC$OAS1~PAAD$cluster))
+anova(lm(PAADMUC$OAS2~PAAD$cluster))
+anova(lm(PAADMUC$OAS3~PAAD$cluster))
+anova(lm(PAADMUC$OASL~PAAD$cluster))
+anova(lm(PAADMUC$IRF1~PAAD$cluster))
+anova(lm(PAADMUC$IRF2~PAAD$cluster))
+anova(lm(PAADMUC$IRF3~PAAD$cluster))
+anova(lm(PAADMUC$IRF4~PAAD$cluster))
+anova(lm(PAADMUC$IRF5~PAAD$cluster))
+anova(lm(PAADMUC$IRF6~PAAD$cluster))
+anova(lm(PAADMUC$IRF7~PAAD$cluster))
+anova(lm(PAADMUC$IRF8~PAAD$cluster))
+anova(lm(PAADMUC$IRF9~PAAD$cluster))
+anova(lm(PAADMUC$MYD88~PAAD$cluster))
